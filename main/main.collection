@@ -9,11 +9,12 @@ instances {
   }
 }
 instances {
-  id: "player"
-  prototype: "/player/player.go"
+  id: "level_load_manager"
+  prototype: "/main/level_load_manager.go"
   position {
-    x: 200.0
-    y: 200.0
+    x: 0.0
+    y: 0.0
+    z: 0.0
   }
 }
 scale_along_z: 0

@@ -149,7 +149,7 @@ end
 
 ```lua
 if pos.y <= 0 then
-    msg.post("/manager#script", "player_died")
+    msg.post("main:/manager#script", "player_died")
     return
 end
 ```

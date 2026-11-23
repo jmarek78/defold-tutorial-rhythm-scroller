@@ -7,21 +7,26 @@ local GRAVITY       = -2400
 local JUMP_FORCE    = 850
 local MAX_JUMPS     = 2
 local GROUP_HAZARD  = hash("hazard")
+local GROUP_WIN  = hash("win")
 
 --------------------------------------------------------------------------------
 -- BLOCK 2: SETUP (Like Scratch "when green flag clicked")
 --------------------------------------------------------------------------------
 function init(self)
     msg.post(".", "acquire_input_focus")
-    
+
     -- Initialize physics and jump states
     self.velocity = vmath.vector3(0, 0, 0)
     self.is_grounded = false
     self.has_floor_contact = false
     self.jumps_remaining = MAX_JUMPS
-    
+
     -- Show starting prompt on screen
     go.set("#label", "text", "Jump to start gameplay!")
+end
+
+function final(self)
+    msg.post(".", "release_input_focus")
 end
 
 --------------------------------------------------------------------------------
@@ -48,7 +53,7 @@ function update(self, dt)
     
     -- Safety Check: If player falls down a pit, trigger game over / restart
     if pos.y <= 0 then
-        msg.post("/manager#script", "player_died")
+        msg.post("main:/manager#script", "player_died")
         return
     end
     
@@ -107,10 +112,20 @@ end
 --------------------------------------------------------------------------------
 function on_message(self, message_id, message, sender)
     if message_id == hash("contact_point_response") then
+
+        if state.is_transitioning then
+            return
+        end
+
+        -- 0. Win Check
+        if message.other_group == GROUP_WIN then
+            msg.post("main:/manager#script", "player_won")
+            return
+        end
         
         -- 1. Hazard Check: Touching spikes or danger results in death
         if message.other_group == GROUP_HAZARD then
-            msg.post("/manager#script", "player_died")
+            msg.post("main:/manager#script", "player_died")
             return
         end
 
@@ -124,7 +139,7 @@ function on_message(self, message_id, message, sender)
 
         -- 4. Wall Check: Running directly into the side of a solid block
         else
-            msg.post("/manager#script", "player_died")
+            msg.post("main:/manager#script", "player_died")
         end
 
     elseif message_id == hash("reset_player") then

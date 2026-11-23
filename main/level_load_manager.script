@@ -1,0 +1,134 @@
+--------------------------------------------------------------------------------
+-- BLOCK 1: PUBLIC CONTRACT & LEVEL REGISTRY (The "Clean Block" Interface)
+--------------------------------------------------------------------------------
+-- INBOUND MESSAGES (Commands this manager accepts):
+--   "load_level"   { level = <number> }  -> Unloads active level (if any), loads target level
+--   "reload_level" { level = <number> }  -> Reloads current (or given) level from scratch
+--   "unload_level"                       -> Disables and unloads active level
+--
+-- OUTBOUND MESSAGES (Events sent back to "main:/manager#script"):
+--   "level_loaded"      { level = <number> }
+--   "level_unloaded"    { level = <number> }
+--   "level_load_failed" { level = <number> }
+--
+-- ARCHITECTURAL NOTE (Why we use one proxy component per level):
+-- Defold resolves collection dependencies at build time rather than loading
+-- arbitrary collection paths dynamically at runtime. Rather than leaking
+-- repetitive proxy wiring into gameplay scripts, this manager encapsulates
+-- one collectionproxy per pre-defined level behind a single clean interface.
+--------------------------------------------------------------------------------
+local state = require "main.state"
+
+local MANAGER_URL = "main:/manager#script"
+
+local LEVEL_PROXIES = {
+    [1] = "#level_1_proxy",
+    [2] = "#level_2_proxy",
+}
+
+--------------------------------------------------------------------------------
+-- BLOCK 2: INTERNAL PROXY LIFECYCLE ("Inside the Block" Implementation)
+--------------------------------------------------------------------------------
+local function get_proxy_url(level_num)
+    return LEVEL_PROXIES[level_num]
+end
+
+local function load_target_level(self)
+    local target = self.pending_level
+    local proxy_url = get_proxy_url(target)
+
+    if not proxy_url then
+        self.phase = "idle"
+        self.pending_level = nil
+        msg.post(MANAGER_URL, "level_load_failed", { level = target })
+        return
+    end
+
+    self.phase = "loading"
+    msg.post(proxy_url, "async_load")
+end
+
+local function unload_current_level(self, next_phase)
+    self.phase = next_phase
+    local current_proxy = get_proxy_url(self.loaded_level)
+
+    if current_proxy then
+        msg.post(current_proxy, "disable")
+        msg.post(current_proxy, "unload")
+    else
+        msg.post(".", "proxy_unloaded")
+    end
+end
+
+local function begin_level_transition(self, target_level)
+    -- Ignore overlapping requests while a load or unload is already in flight
+    if self.phase ~= "idle" then
+        return
+    end
+
+    -- Pause gameplay during transitions to preserve the "jump to start" beat
+    state.game_started = false
+    self.pending_level = target_level
+
+    if self.loaded_level then
+        unload_current_level(self, "unloading_for_load")
+    else
+        load_target_level(self)
+    end
+end
+
+--------------------------------------------------------------------------------
+-- BLOCK 3: SETUP (Like Scratch "when green flag clicked")
+--------------------------------------------------------------------------------
+function init(self)
+    self.phase = "idle"
+    self.loaded_level = nil
+    self.pending_level = nil
+    msg.post(".", "acquire_input_focus")
+end
+
+function final(self)
+    msg.post(".", "release_input_focus")
+end
+
+--------------------------------------------------------------------------------
+-- BLOCK 4: MESSAGE ROUTER (Contract Commands & Defold Proxy Callbacks)
+--------------------------------------------------------------------------------
+function on_message(self, message_id, message, sender)
+    -- Public contract commands
+    if message_id == hash("load_level") then
+        begin_level_transition(self, message.level)
+
+    elseif message_id == hash("reload_level") then
+        begin_level_transition(self, message.level or state.current_level or 1)
+
+    elseif message_id == hash("unload_level") then
+        if self.phase == "idle" then
+            state.game_started = false
+            self.pending_level = nil
+            unload_current_level(self, "unloading_only")
+        end
+
+    -- Internal Defold collectionproxy callbacks
+    elseif message_id == hash("proxy_loaded") then
+        msg.post(sender, "init")
+        msg.post(sender, "enable")
+
+        self.loaded_level = self.pending_level
+        self.pending_level = nil
+        self.phase = "idle"
+
+        msg.post(MANAGER_URL, "level_loaded", { level = self.loaded_level })
+
+    elseif message_id == hash("proxy_unloaded") then
+        local unloaded_level = self.loaded_level
+        self.loaded_level = nil
+        msg.post(MANAGER_URL, "level_unloaded", { level = unloaded_level })
+
+        if self.phase == "unloading_for_load" and self.pending_level then
+            load_target_level(self)
+        else
+            self.phase = "idle"
+        end
+    end
+end
