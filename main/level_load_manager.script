@@ -22,15 +22,16 @@ local state = require "main.state"
 local MANAGER_URL = "main:/manager#script"
 
 local LEVEL_PROXIES = {
-    [1] = "#level_1_proxy",
-    [2] = "#level_2_proxy",
+    [1] = {proxy = "#level_1_proxy", type="collection"},
+    [2] = {proxy = "#level_2_proxy", type="collection"},
+    [3] = {factory = "#level_3_spawner", type="factory"},
 }
 
 --------------------------------------------------------------------------------
 -- BLOCK 2: INTERNAL PROXY LIFECYCLE ("Inside the Block" Implementation)
 --------------------------------------------------------------------------------
 local function get_proxy_url(level_num)
-    return LEVEL_PROXIES[level_num]
+    return LEVEL_PROXIES[level_num].proxy
 end
 
 local function load_target_level(self)
