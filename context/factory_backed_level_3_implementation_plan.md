@@ -13,10 +13,10 @@ This refactor preserves two native Defold level-loading patterns while keeping g
 ## Locked Contracts & Architecture Decisions
 
 * **Registry Schema (Single Source of Truth):**
-  * `[1] = { mode = "proxy", proxy = "#level_1_proxy" }`
-  * `[2] = { mode = "proxy", proxy = "#level_2_proxy" }`
-  * `[3] = { mode = "factory", spawner_url = "main:/level_3_spawner#script" }`
-  * Remove `get_proxy_url()` assumptions on factory entries; branch all load/unload operations on `entry.mode`.
+  * `[1] = { mode = "proxy", url = "#level_1_proxy" }`
+  * `[2] = { mode = "proxy", url = "#level_2_proxy" }`
+  * `[3] = { mode = "factory", url = "main:/level_3_spawner#script" }`
+  * branch all load/unload operations on `entry.mode`.
 
 * **Spawner Message Contract (Slices 2–3):**
   * Inbound to `main:/level_3_spawner#script`:
