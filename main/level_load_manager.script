@@ -21,22 +21,19 @@ local state = require "main.state"
 
 local MANAGER_URL = "main:/manager#script"
 
-local LEVEL_PROXIES = {
-    [1] = {proxy = "#level_1_proxy", type="collection"},
-    [2] = {proxy = "#level_2_proxy", type="collection"},
-    [3] = {factory = "#level_3_spawner", type="factory"},
+local LEVEL_REGISTRY = {
+    [1] = {url = "#level_1_proxy", mode="collection"},
+    [2] = {url = "#level_2_proxy", mode="collection"},
+    [3] = {url = "#level_3_spawner", mode="factory"},
 }
 
 --------------------------------------------------------------------------------
--- BLOCK 2: INTERNAL PROXY LIFECYCLE ("Inside the Block" Implementation)
+-- BLOCK 2: INTERNAL LEVEL LOAD LIFECYCLE ("Inside the Block" Implementation)
 --------------------------------------------------------------------------------
-local function get_proxy_url(level_num)
-    return LEVEL_PROXIES[level_num].proxy
-end
 
 local function load_target_level(self)
     local target = self.pending_level
-    local proxy_url = get_proxy_url(target)
+    local proxy_url = LEVEL_REGISTRY[target].url
 
     if not proxy_url then
         self.phase = "idle"
@@ -51,7 +48,7 @@ end
 
 local function unload_current_level(self, next_phase)
     self.phase = next_phase
-    local current_proxy = get_proxy_url(self.loaded_level)
+    local current_proxy = LEVEL_REGISTRY[self.loaded_level].url
 
     if current_proxy then
         msg.post(current_proxy, "disable")
