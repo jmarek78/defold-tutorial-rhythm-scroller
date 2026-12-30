@@ -1,6 +1,6 @@
 -- main/collection_mode_loader.lua
 --------------------------------------------------------------------------------
--- COLLECTION MODE LOADER (Slice 0.1.1)
+-- COLLECTION MODE LOADER (Slice 0.1.1 / 0.1.2)
 --------------------------------------------------------------------------------
 -- Contract wrapper around a Defold collectionproxy component.
 -- Constructed from a LEVEL_REGISTRY entry: { url = "#level_X_proxy", mode = "collection" }
@@ -9,6 +9,8 @@
 --   loader:start() -> begins loading the collection proxy
 --   loader:stop()  -> disables and unloads the collection proxy
 --------------------------------------------------------------------------------
+
+local messages = require "main.level_messages"
 
 local M = {}
 
@@ -23,12 +25,12 @@ function M.new(entry)
     }
 
     function loader:start()
-        msg.post(self.url, "async_load")
+        msg.post(self.url, messages.PROXY_MSG.ASYNC_LOAD)
     end
 
     function loader:stop()
-        msg.post(self.url, "disable")
-        msg.post(self.url, "unload")
+        msg.post(self.url, messages.PROXY_MSG.DISABLE)
+        msg.post(self.url, messages.PROXY_MSG.UNLOAD)
     end
 
     return loader

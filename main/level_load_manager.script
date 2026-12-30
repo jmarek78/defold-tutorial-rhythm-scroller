@@ -1,87 +1,212 @@
+-- main/level_load_manager.script
 --------------------------------------------------------------------------------
--- BLOCK 1: PUBLIC CONTRACT & LEVEL REGISTRY (The "Clean Block" Interface)
+-- LEVEL LOAD MANAGER — MESSAGE BROKER (Slice 0.2)
 --------------------------------------------------------------------------------
--- INBOUND MESSAGES (Commands this manager accepts):
---   "load_level"   { level = <number> }  -> Unloads active level (if any), loads target level
---   "reload_level" { level = <number> }  -> Reloads current (or given) level from scratch
---   "unload_level"                       -> Disables and unloads active level
---
--- OUTBOUND MESSAGES (Events sent back to "main:/manager#script"):
---   "level_loaded"      { level = <number> }
---   "level_unloaded"    { level = <number> }
---   "level_load_failed" { level = <number> }
---
--- ARCHITECTURAL NOTE (Why we use one proxy component per level):
--- Defold resolves collection dependencies at build time rather than loading
--- arbitrary collection paths dynamically at runtime. Rather than leaking
--- repetitive proxy wiring into gameplay scripts, this manager encapsulates
--- one collectionproxy per pre-defined level behind a single clean interface.
+-- Responsibilities:
+--   1. Own Defold message routing (inbound commands, gameplay events, replies).
+--   2. Delegate lifecycle transitions to main.level_state_machine.
+--   3. Instantiate and invoke dumb loaders (collection / factory) via registry.
+--   4. Escrow pending transition requests in a FIFO queue across async unload.
 --------------------------------------------------------------------------------
+
 local state = require "main.state"
+local messages = require "main.level_messages"
+local lsm = require "main.level_state_machine"
+local collection_loader = require "main.collection_mode_loader"
+local factory_loader = require "main.factory_mode_loader"
 
 local MANAGER_URL = "main:/manager#script"
 
 local LEVEL_REGISTRY = {
-    [1] = {url = "#level_1_proxy", mode="collection"},
-    [2] = {url = "#level_2_proxy", mode="collection"},
-    [3] = {url = "#level_3_spawner", mode="factory"},
+    [1] = { url = "#level_1_proxy", mode = "collection" },
+    [2] = { url = "#level_2_proxy", mode = "collection" },
+    [3] = { url = "#level_3_spawner", mode = "factory" },
 }
 
 --------------------------------------------------------------------------------
--- BLOCK 2: INTERNAL LEVEL LOAD LIFECYCLE ("Inside the Block" Implementation)
+-- LOADER & QUEUE HELPERS
 --------------------------------------------------------------------------------
 
-local function load_target_level(self)
-    local target = self.pending_level
-    local proxy_url = LEVEL_REGISTRY[target].url
+local function get_or_create_loader(self, level_num)
+    if self.loaders[level_num] then
+        return self.loaders[level_num]
+    end
 
-    if not proxy_url then
-        self.phase = "idle"
-        self.pending_level = nil
-        msg.post(MANAGER_URL, "level_load_failed", { level = target })
+    local entry = LEVEL_REGISTRY[level_num]
+    if not entry then
+        return nil
+    end
+
+    local loader
+    if entry.mode == "collection" then
+        loader = collection_loader.new(entry)
+    elseif entry.mode == "factory" then
+        loader = factory_loader.new(entry)
+    end
+
+    self.loaders[level_num] = loader
+    return loader
+end
+
+local function enqueue_request(self, kind, level_num)
+    table.insert(self.escrow_queue, { kind = kind, level = level_num })
+end
+
+local function pop_request(self)
+    if #self.escrow_queue == 0 then
+        return nil
+    end
+    return table.remove(self.escrow_queue, 1)
+end
+
+local function start_load(self, target_level)
+    local loader = get_or_create_loader(self, target_level)
+    if not loader then
+        msg.post(MANAGER_URL, messages.LOCAL_MSG.LEVEL_LOAD_FAILED, { level = target_level })
         return
     end
 
-    self.phase = "loading"
-    msg.post(proxy_url, "async_load")
-end
-
-local function unload_current_level(self, next_phase)
-    self.phase = next_phase
-    local current_proxy = LEVEL_REGISTRY[self.loaded_level].url
-
-    if current_proxy then
-        msg.post(current_proxy, "disable")
-        msg.post(current_proxy, "unload")
-    else
-        msg.post(".", "proxy_unloaded")
-    end
-end
-
-local function begin_level_transition(self, target_level)
-    -- Ignore overlapping requests while a load or unload is already in flight
-    if self.phase ~= "idle" then
+    local transitioned = self.sm:handle(lsm.EVENT.LOAD_LEVEL)
+    if not transitioned then
         return
     end
 
-    -- Pause gameplay during transitions to preserve the "jump to start" beat
-    state.game_started = false
     self.pending_level = target_level
+    loader:start()
+end
 
-    if self.loaded_level then
-        unload_current_level(self, "unloading_for_load")
-    else
-        load_target_level(self)
+local function start_unload(self)
+    if self.loaded_level == nil then
+        -- Already Empty: no synthetic proxy_unloaded bounce.
+        -- If a queued load is waiting in escrow, consume it directly.
+        local next_req = pop_request(self)
+        if next_req and next_req.kind == "load" then
+            start_load(self, next_req.level)
+        end
+        return
+    end
+
+    local transitioned = self.sm:handle(lsm.EVENT.UNLOAD_LEVEL)
+    if not transitioned then
+        return
+    end
+
+    local loader = get_or_create_loader(self, self.loaded_level)
+    if loader then
+        loader:stop()
     end
 end
 
+local function request_transition(self, kind, target_level)
+    state.game_started = false
+
+    local current_state = self.sm:get_state()
+    if current_state == lsm.STATE.EMPTY then
+        if kind == "load" then
+            start_load(self, target_level)
+        end
+        return
+    end
+
+    if current_state == lsm.STATE.ACTIVE then
+        enqueue_request(self, kind, target_level)
+        start_unload(self)
+        return
+    end
+
+    -- Loading or Unloading: escrow at most one latest request if needed,
+    -- or log/ignore overlapping requests while in-flight.
+    self.sm:handle(kind == "load" and lsm.EVENT.LOAD_LEVEL or lsm.EVENT.UNLOAD_LEVEL)
+end
+
 --------------------------------------------------------------------------------
--- BLOCK 3: SETUP (Like Scratch "when green flag clicked")
+-- EVENT MESSAGE HANDLERS (Inbound commands & gameplay events)
 --------------------------------------------------------------------------------
+
+local function handle_load_level(self, message)
+    request_transition(self, "load", message and message.level)
+end
+
+local function handle_reload_level(self, message)
+    local target = (message and message.level) or state.current_level or 1
+    request_transition(self, "load", target)
+end
+
+local function handle_unload_level(self)
+    request_transition(self, "unload", nil)
+end
+
+local function handle_player_event(self, message_id)
+    -- Hook point for gameplay-driven routing without leaking state logic.
+    print(string.format(
+        "[level_load_manager] Observed event '%s' in state '%s'",
+        messages.name_of(message_id),
+        self.sm:get_state()
+    ))
+end
+
+local EVENT_HANDLERS = {
+    [messages.LOCAL_MSG.LOAD_LEVEL]   = function(self, msg_data) handle_load_level(self, msg_data) end,
+    [messages.LOCAL_MSG.RELOAD_LEVEL] = function(self, msg_data) handle_reload_level(self, msg_data) end,
+    [messages.LOCAL_MSG.UNLOAD_LEVEL] = function(self) handle_unload_level(self) end,
+    [messages.LOCAL_MSG.PLAYER_DIED]  = function(self, _, id) handle_player_event(self, id) end,
+    [messages.LOCAL_MSG.PLAYER_WON]   = function(self, _, id) handle_player_event(self, id) end,
+}
+
+--------------------------------------------------------------------------------
+-- RESPONSE MESSAGE HANDLERS (Defold engine / loader callbacks)
+--------------------------------------------------------------------------------
+
+local function handle_proxy_loaded(self, sender)
+    msg.post(sender, messages.PROXY_MSG.INIT)
+    msg.post(sender, messages.PROXY_MSG.ENABLE)
+
+    local transitioned = self.sm:handle(lsm.EVENT.LEVEL_LOADED)
+    if not transitioned then
+        return
+    end
+
+    self.loaded_level = self.pending_level
+    self.pending_level = nil
+
+    msg.post(MANAGER_URL, messages.LOCAL_MSG.LEVEL_LOADED, { level = self.loaded_level })
+end
+
+local function handle_proxy_unloaded(self)
+    local transitioned = self.sm:handle(lsm.EVENT.LEVEL_UNLOADED)
+    if not transitioned then
+        return
+    end
+
+    local unloaded_level = self.loaded_level
+    self.loaded_level = nil
+
+    msg.post(MANAGER_URL, messages.LOCAL_MSG.LEVEL_UNLOADED, { level = unloaded_level })
+
+    local next_req = pop_request(self)
+    if next_req and next_req.kind == "load" then
+        start_load(self, next_req.level)
+    end
+end
+
+local RESPONSE_HANDLERS = {
+    [messages.PROXY_MSG.PROXY_LOADED]   = function(self, _, sender) handle_proxy_loaded(self, sender) end,
+    [messages.PROXY_MSG.PROXY_UNLOADED] = function(self) handle_proxy_unloaded(self) end,
+}
+
+--------------------------------------------------------------------------------
+-- LIFECYCLE & ROUTER
+--------------------------------------------------------------------------------
+
 function init(self)
-    self.phase = "idle"
+    self.sm = lsm.new()
+    self.loaders = {}
+    self.escrow_queue = {}
     self.loaded_level = nil
     self.pending_level = nil
+    -- INVARIANT (do not remove): This GO hosts collectionproxy components; Defold requires the proxy host to hold input focus so input routes into loaded levels.
+    -- As the message broker for collectionproxy levels, this class bears resposibility for both message focus and input focus.
+    -- TODO: as we realign (slice 0.3) this comment has pedagogical value. A block-synonymous comment capturing this detail and behavior would be cleaner than this inline prose. 
     msg.post(".", "acquire_input_focus")
 end
 
@@ -89,44 +214,16 @@ function final(self)
     msg.post(".", "release_input_focus")
 end
 
---------------------------------------------------------------------------------
--- BLOCK 4: MESSAGE ROUTER (Contract Commands & Defold Proxy Callbacks)
---------------------------------------------------------------------------------
 function on_message(self, message_id, message, sender)
-    -- Public contract commands
-    if message_id == hash("load_level") then
-        begin_level_transition(self, message.level)
+    local event_fn = EVENT_HANDLERS[message_id]
+    if event_fn then
+        event_fn(self, message, message_id)
+        return
+    end
 
-    elseif message_id == hash("reload_level") then
-        begin_level_transition(self, message.level or state.current_level or 1)
-
-    elseif message_id == hash("unload_level") then
-        if self.phase == "idle" then
-            state.game_started = false
-            self.pending_level = nil
-            unload_current_level(self, "unloading_only")
-        end
-
-    -- Internal Defold collectionproxy callbacks
-    elseif message_id == hash("proxy_loaded") then
-        msg.post(sender, "init")
-        msg.post(sender, "enable")
-
-        self.loaded_level = self.pending_level
-        self.pending_level = nil
-        self.phase = "idle"
-
-        msg.post(MANAGER_URL, "level_loaded", { level = self.loaded_level })
-
-    elseif message_id == hash("proxy_unloaded") then
-        local unloaded_level = self.loaded_level
-        self.loaded_level = nil
-        msg.post(MANAGER_URL, "level_unloaded", { level = unloaded_level })
-
-        if self.phase == "unloading_for_load" and self.pending_level then
-            load_target_level(self)
-        else
-            self.phase = "idle"
-        end
+    local response_fn = RESPONSE_HANDLERS[message_id]
+    if response_fn then
+        response_fn(self, message, sender)
+        return
     end
 end

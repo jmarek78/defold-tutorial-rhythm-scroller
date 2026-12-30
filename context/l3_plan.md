@@ -1,6 +1,6 @@
 # Implementation Plan: Factory-Backed Infinite Scroll Level (Level 3)
 
-## Big-Picture Intent
+## Mid-Picture Intent
 
 This refactor preserves two native Defold level-loading patterns while keeping gameplay logic DRY and avoiding embedded-component anti-patterns:
 
@@ -14,27 +14,7 @@ To avoid mixing message brokering with lifecycle state management, the load life
 
 * A **message broker** (`main/level_load_manager.script`) that translates Defold engine messages and gameplay commands into state machine events, keeping engine message IDs behind a single contract table.
 
-## Contracts & Architecture Decisions
-
-* **Broker Message Categories:**
-
-  * **Event messages (inbound triggers):** Gameplay/coordinator commands such as `load_level`, `reload_level`, `unload_level`, `player_won`, `player_died`.
-
-  * **Response messages (engine/strategy replies):** `proxy_loaded`, `proxy_unloaded` (and, in Slices 2–3, `spawn_started`, `cleanup_complete`).
-
-  * **Defold contract table:** Centralize hashed Defold message IDs (`PROXY_MSG`) inside the broker so magic strings are not scattered across gameplay or state logic.
-
-* **Spawner Message Contract (Slices 2–3):**
-
-  * Inbound to `main:/level_3_spawner#script`: `start_spawning`, `stop_and_cleanup`
-
-  * Outbound from `main:/level_3_spawner#script`: `spawn_started`, `cleanup_complete`
-
-* **Factory-Spawned Tracking & Eventual Deletion Policy:**
-
-  * Keep `active_instances` private to `level_3_spawner.script`; high-level callers only issue lifecycle commands (`start_spawning`, `stop_and_cleanup`) and await completion replies (`spawn_started`, `cleanup_complete`).
-
-  * Guard bulk teardown with a `generation` / `teardown_active` token so in-flight `obstacle_destroyed` messages from a dying batch do not mutate state out of order.
+## Loose Decisions (future implementation concerns)
 
 * **Ground Lifecycle in Level 3:**
 
@@ -58,28 +38,7 @@ To avoid mixing message brokering with lifecycle state management, the load life
 * DONE
 
 ### Slice 0.2: Refactor `level_load_manager.script` as a Message Broker
-
-* **Goal:** Turn `main/level_load_manager.script` into a pure message broker that delegates lifecycle state to the Slice 0.1 state machine.
-  * broker should receive and post all messages. 
-  * delegate behavior into loaders
-  * integrate with state machine
-  * broker accepts responsibility of holding the next level in queue for async messaging contract
-    * patttern: a FIFO queue that holds message data in "escrow" for the completion message 
-    * we don't need to over-engineer since we only have 1 known case to escrow a message content for async completion
-
-* **Deliverables:**
-
-  * Centralize Defold proxy message IDs in a single contract table (`PROXY_MSG`).
-
-  * Separate message-handling functions cleanly into:
-
-    * **Event message handlers** (e.g., `load_level`, `reload_level`, `unload_level`, `player_won`, `player_died` routing).
-
-    * **Response message handlers** (e.g., `proxy_loaded`, `proxy_unloaded`).
-
-  * Eliminate synthetic `else: msg.post(".", "proxy_unloaded")` bounce semantics in favor of explicit state-machine checks.
-
-* **Green Gate:** `level_load_manager.script` owns brokering and Defold message translation only; all lifecycle state checks flow through the standalone state machine.
+* DONE
 
 ### Slice 0.3: Review & Align Plan with Codebase (Readiness Gate for Slice 1)
 
@@ -91,13 +50,22 @@ To avoid mixing message brokering with lifecycle state management, the load life
 
   * Trim any stale assumptions so Slice 1 has clean, high-signal context for code generation.
 
-* **Green Gate:** Explicit go/no-go check confirming Slice 0.1 + 0.2 are stable and Slice 1 scope is unambiguous.
+* **Pedagogical intent**
+
+  * Prior to this refactor commencement, The code was organized and documented in a manner similar to block style programming (scratch)
+
+    * Style is now in a drifting state following the slices completed independent from the readme
+
+      * The current milestone is an opportunity to reign in the drift an re-align with the project intent.
 
 ---
 
 ### Slice 1: Stabilize Registry & Coordinator (`main.script` + Broker) — *Level 3 Out of Bounds*
 
 * **Goal:** Standardize level transitions to be invoked via method calls to the level content-owner object (we need a common interface to be shared by a facade to interface with collection proxies and factories interchangably).
+
+* **WIP:** Note that much of the heavy lifting for this slice was completed by breakouts 0.1.1-2.
+  * The common interface is in place and has been play tested.
 
 * **Files touched:** `main/level_load_manager.script`, `main/main.script`, `main/state.lua` (unchanged fields).
 
