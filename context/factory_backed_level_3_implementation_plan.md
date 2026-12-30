@@ -36,11 +36,7 @@ To avoid mixing message brokering with lifecycle state management, the load life
 
   * Outbound from `main:/level_3_spawner#script`: `spawn_started`, `cleanup_complete`
 
-  * Optional eventual-delete sync (from obstacle teardown): `obstacle_destroyed { id = go.get_id() }` (ignored while `teardown_active == true`)
-
 * **Factory-Spawned Tracking & Eventual Deletion Policy:**
-
-  * In Defold, `go.delete()` is asynchronous (removed at the end of the frame). Deregister spawned instances *after* actual deletion rather than eagerly assuming success.
 
   * Keep `active_instances` private to `level_3_spawner.script`; high-level callers only issue lifecycle commands (`start_spawning`, `stop_and_cleanup`) and await completion replies (`spawn_started`, `cleanup_complete`).
 
@@ -52,7 +48,7 @@ To avoid mixing message brokering with lifecycle state management, the load life
 
 * **Bounds & `delete_threshold` Note (Non-blocking):**
 
-  * Scroll speed is not the primary driver for `delete_threshold`; screen/camera bounds and object half-width are. Future tuning can replace per-script magic numbers (`-300`, `-100`) with a shared layout constant (e.g., `LEFT_EDGE_X - HALF_WIDTH`).
+  * Future tuning can replace per-script magic numbers (`-300`, `-100`) with a shared layout constant (e.g., `LEFT_EDGE_X - HALF_WIDTH`).
 
 ---
 
@@ -104,13 +100,13 @@ To avoid mixing message brokering with lifecycle state management, the load life
 
 ### Slice 1: Stabilize Registry & Coordinator (`main.script` + Broker) — *Level 3 Out of Bounds*
 
-* **Goal:** Standardize level transitions to be invoked via method calls to the level content-owner object (we need a common interface to be shared by a facade to interface with collecction proxies and factories interchangably).
+* **Goal:** Standardize level transitions to be invoked via method calls to the level content-owner object (we need a common interface to be shared by a facade to interface with collection proxies and factories interchangably).
 
 * **Files touched:** `main/level_load_manager.script`, `main/main.script`, `main/state.lua` (unchanged fields).
 
 * **Scope note:** Keep `MAX_LEVEL = 2`; Level 3 remains unreferenced in active transitions.
 
-* **Green Gate:** Cycle `1 -> 2 -> reload(2) -> unload -> 1`. TBD: specific assertions. 
+* **Green Gate:** Cycle `1 -> 2 -> reload(2) -> unload -> 1`.
 
 ### Slice 2: Add Standalone Factory Spawner (`main/level_3_spawner.go` & `.script`)
 
@@ -118,16 +114,8 @@ To avoid mixing message brokering with lifecycle state management, the load life
 
 * **Files added/touched:** `main/level_3_spawner.go`, `main/level_3_spawner.script`, `main/main.collection`.
 
-* **Green Gate:** Spawns ground + spikes, tolerates self-deletion past bounds, and deletes all remaining instances cleanly on `stop_and_cleanup` before emitting `cleanup_complete`.
-
 ### Slice 3: Wire Level 3 into Broker & `main.script`
 
 * **Goal:** Register `[3]` (`mode = "factory"`), connect proxy↔factory transitions through the broker and state machine, and bump `MAX_LEVEL` from `2` to `3`.
 
 * **Green Gate:** Full loop `1 -> 2 -> 3 -> 1` leaves zero orphaned spike or ground instances on exit or reload.
-
-### Slice 4: Edge-Case Hardening & Contract Docs
-
-* **Goal:** Document the two-mode contract and strategy boundary in Block 1; verify rapid `player_died` / `player_won` / `reload_level` bursts are handled safely by the state machine.
-
-* **Green Gate:** Rapid transition stress test leaves no stale state or leaked game objects.
