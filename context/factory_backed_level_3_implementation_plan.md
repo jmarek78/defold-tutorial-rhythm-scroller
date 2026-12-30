@@ -55,20 +55,23 @@ To avoid mixing message brokering with lifecycle state management, the load life
 ## Iterative Slices
 
 ### Slice 0.1: Standalone Level Load State Machine
+* DONE
 
-* **Goal:** Extract and implement a standalone, engine-blind level load state machine coupled with a transition/truth table as a first-class asset (documented directly in the source file).
+## Slice 0.1.1: Define a common interface start() and stop() to be shared by both modes of levels.
+* introduce a collection_mode_loader to implement start and stop as a contract wrapper around defold collection proxy
+* introduce a stub factory_mode_loader to implement start and stop as a contract wrapper around future-planned level 3 spawner.
 
-* **Deliverables:**
-
-  * New Lua module (e.g., `main/level_load_sm.lua`) containing the 4 states (`Empty`, `Loading`, `Active`, `Unloading`), domain events (`Load`, `Unload`, `LoadDone`, `UnloadDone`), and an explicit truth table header documenting every `(PRE_STATE, EVENT) -> POST_STATE` rule.
-
-  * Zero Defold `msg.post` calls inside the state machine module.
-
-* **Green Gate:** State machine transitions can be reasoned about and verified purely from its truth table in isolation, without referencing Defold proxy internals.
+## Slice 0.1.2: Define clear constants for supported messages from defold and local categories.
 
 ### Slice 0.2: Refactor `level_load_manager.script` as a Message Broker
 
 * **Goal:** Turn `main/level_load_manager.script` into a pure message broker that delegates lifecycle state to the Slice 0.1 state machine.
+  * broker should receive and post all messages. 
+  * delegate behavior into loaders
+  * integrate with state machine
+  * broker accepts responsibility of holding the next level in queue for async messaging contract
+    * patttern: a FIFO queue that holds message data in "escrow" for the completion message 
+    * we don't need to over-engineer since we only have 1 known case to escrow a message content for async completion
 
 * **Deliverables:**
 
