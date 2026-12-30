@@ -1,25 +1,10 @@
--- main/level_state_machine.lua
---------------------------------------------------------------------------------
--- STANDALONE LEVEL LOAD STATE MACHINE (Slice 0.1)
 --------------------------------------------------------------------------------
 -- This module enforces the valid lifecycle transitions for a loaded level.
--- It does NOT know about Defold proxies, factories, or msg.post().
---
--- TRUTH TABLE (Source of Truth):
---   STATE,     EVENT,          ACTION
---   Empty,     load_level,     Empty -> Loading
---   Empty,     *,              LOG
---   Loading,   proxy_loaded,   Loading -> Active
---   Loading,   *,              LOG
---   Active,    unload_level,   Active -> Unloading
---   Active,    *,              LOG
---   Unloading, proxy_unloaded, Unloading -> Empty
---   Unloading, *,              LOG
+-- It is decoupled from implementation details for both the engine and any particular level. 
 --------------------------------------------------------------------------------
 
 local M = {}
 
--- Exported constants so the broker (Slice 0.2) can avoid magic strings
 M.STATE = {
     EMPTY     = "Empty",
     LOADING   = "Loading",
@@ -27,30 +12,25 @@ M.STATE = {
     UNLOADING = "Unloading",
 }
 
--- TODO: extract 2 sets of global constants: 
--- defold response messages (coupled with collection proxy api doc)
--- local event messages (triggered by the player)
 M.EVENT = {
     LOAD_LEVEL     = "load_level",
-    PROXY_LOADED   = "proxy_loaded",
+    LEVEL_LOADED   = "level_loaded",
     UNLOAD_LEVEL   = "unload_level",
-    PROXY_UNLOADED = "proxy_unloaded",
+    LEVEL_UNLOADED = "level_unloaded",
 }
 
--- Direct lookup representation of the truth table above:
--- TRANSITIONS[current_state][event] = next_state
 local TRANSITIONS = {
     [M.STATE.EMPTY] = {
         [M.EVENT.LOAD_LEVEL] = M.STATE.LOADING,
     },
     [M.STATE.LOADING] = {
-        [M.EVENT.PROXY_LOADED] = M.STATE.ACTIVE,
+        [M.EVENT.LEVEL_LOADED] = M.STATE.ACTIVE,
     },
     [M.STATE.ACTIVE] = {
         [M.EVENT.UNLOAD_LEVEL] = M.STATE.UNLOADING,
     },
     [M.STATE.UNLOADING] = {
-        [M.EVENT.PROXY_UNLOADED] = M.STATE.EMPTY,
+        [M.EVENT.LEVEL_UNLOADED] = M.STATE.EMPTY,
     },
 }
 

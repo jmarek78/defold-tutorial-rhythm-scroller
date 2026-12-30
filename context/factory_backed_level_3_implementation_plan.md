@@ -14,13 +14,7 @@ To avoid mixing message brokering with lifecycle state management, the load life
 
 * A **message broker** (`main/level_load_manager.script`) that translates Defold engine messages and gameplay commands into state machine events, keeping engine message IDs behind a single contract table.
 
-## Locked Contracts & Architecture Decisions
-
-* **Registry Schema (Single Source of Truth):**
-  * `[1] = { mode = "proxy", url = "#level_1_proxy" }`
-  * `[2] = { mode = "proxy", url = "#level_2_proxy" }`
-  * `[3] = { mode = "factory", url = "main:/level_3_spawner#script" }`
-  * branch all load/unload operations on `entry.mode`.
+## Contracts & Architecture Decisions
 
 * **Broker Message Categories:**
 
@@ -58,10 +52,10 @@ To avoid mixing message brokering with lifecycle state management, the load life
 * DONE
 
 ## Slice 0.1.1: Define a common interface start() and stop() to be shared by both modes of levels.
-* introduce a collection_mode_loader to implement start and stop as a contract wrapper around defold collection proxy
-* introduce a stub factory_mode_loader to implement start and stop as a contract wrapper around future-planned level 3 spawner.
+* DONE
 
 ## Slice 0.1.2: Define clear constants for supported messages from defold and local categories.
+* DONE
 
 ### Slice 0.2: Refactor `level_load_manager.script` as a Message Broker
 
