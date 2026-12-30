@@ -1,15 +1,16 @@
+-- main/main.script
 --------------------------------------------------------------------------------
 -- BLOCK 1: DEPENDENCIES & LEVEL CONFIG (Like Scratch "Make a List" of Levels)
 --------------------------------------------------------------------------------
 local state = require "main.state"
+local messages = require "main.level_messages"
 
 local LEVEL_LOADER_URL = "/level_load_manager#script"
 local MAX_LEVEL = 2
 
 local function request_level(level_num)
-    state.is_transitioning = true
     state.game_started = false
-    msg.post(LEVEL_LOADER_URL, "load_level", { level = level_num })
+    msg.post(LEVEL_LOADER_URL, messages.LOCAL_MSG.LOAD_LEVEL, { level = level_num })
 end
 
 --------------------------------------------------------------------------------
@@ -17,7 +18,6 @@ end
 --------------------------------------------------------------------------------
 function init(self)
     state.current_level = 1
-    state.is_transitioning = false
     state.game_started = false
 
     -- Ask level_loader to load the starting level
@@ -28,16 +28,10 @@ end
 -- BLOCK 3: EVENT LISTENER (Like Scratch "when I receive [player_died]")
 --------------------------------------------------------------------------------
 function on_message(self, message_id, message, sender)
-    if message_id == hash("player_died") then
-        if state.is_transitioning then
-            return
-        end
+    if message_id == messages.LOCAL_MSG.PLAYER_DIED then
         request_level(state.current_level)
 
-    elseif message_id == hash("player_won") then
-        if state.is_transitioning then
-            return
-        end
+    elseif message_id == messages.LOCAL_MSG.PLAYER_WON then
 
         -- Advance to the next level, or wrap to Level 1 after beating the last one
         local next_level = state.current_level + 1
@@ -47,13 +41,11 @@ function on_message(self, message_id, message, sender)
         state.current_level = next_level
         request_level(state.current_level)
 
-    elseif message_id == hash("level_loaded") then
+    elseif message_id == messages.LOCAL_MSG.LEVEL_LOADED then
         -- Level is initialized and enabled; keep game_started = false for "jump to start"
-        state.is_transitioning = false
         state.game_started = false
 
-    elseif message_id == hash("level_load_failed") then
-        state.is_transitioning = false
+    elseif message_id == messages.LOCAL_MSG.LEVEL_LOAD_FAILED then
         state.game_started = false
     end
 end

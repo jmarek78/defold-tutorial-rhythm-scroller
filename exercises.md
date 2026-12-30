@@ -43,7 +43,6 @@ local MAX_JUMPS = 2
 ```lua
 local M = {}
 M.game_started = false
-M.reset_requested = false
 M.boost_frames = 0
 M.speed_multiplier = 1.0
 return M

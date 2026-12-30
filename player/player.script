@@ -113,10 +113,6 @@ end
 function on_message(self, message_id, message, sender)
     if message_id == hash("contact_point_response") then
 
-        if state.is_transitioning then
-            return
-        end
-
         -- 0. Win Check
         if message.other_group == GROUP_WIN then
             msg.post("main:/manager#script", "player_won")
